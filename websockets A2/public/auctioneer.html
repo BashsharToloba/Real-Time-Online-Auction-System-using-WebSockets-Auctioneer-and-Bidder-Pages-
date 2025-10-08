@@ -1,0 +1,168 @@
+<!-- StAuth10222: I Bashshar Toloba, 000892187 certify that this material is my original work.
+ No other person's work has been used without due acknowledgement. I have not
+made my work available to anyone else." -->
+
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Auctioneer</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+body{font-family:Arial;margin:20px;}
+.hidden{display:none;}
+.big{font-size:1.5em;font-weight:bold;}
+table{border-collapse:collapse;width:100%;margin-top:10px;}
+th,td{border:1px solid #ccc;padding:5px;text-align:left;}
+</style>
+</head>
+<body>
+<h1>Auctioneer</h1>
+
+<!-- Area to create new auction -->
+<div id="createSection">
+  <label>Item: <input id="auctionItem"></label><br><br>
+  <label>Starting price: <input id="auctionStartPrice" type="number" min="0" step="0"></label><br><br>
+  <label>Time: <input id="auctionTime" type="range" min="10" max="80" step="10" value="30">
+  <span id="auctionTimeVal">30</span>s</label><br><br>
+  <button id="beginAuctionBtn">Start Auction</button>
+  <p id="auctionMsg"></p>
+</div>
+
+<!-- Area to display live auction -->
+<div id="liveSection" class="hidden">
+  <div class="big">Item: <span id="liveItemName"></span></div>
+  <div>Highest: $<span id="liveTopBid">0</span> by <span id="liveTopBidder">auctioneer</span></div>
+  <div>Time left: <span id="countdown">0</span>s</div>
+  <div>Total bids: <span id="bidCounter">0</span></div>
+
+  <h3>Bidders</h3>
+  <table id="biddersList">
+    <thead><tr><th>Bidder</th><th>Highest Bid</th><th>Bid Count</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h3>Bid History (most recent first)</h3>
+  <table id="bidHistoryList">
+    <thead><tr><th>Bidder</th><th>Bid</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <button id="createNewAuctionBtn" class="hidden">Create New Auction</button>
+</div>
+
+<script>
+const socket = io();
+
+// DOM elements 
+const createSection = document.getElementById('createSection');
+const liveSection = document.getElementById('liveSection');
+const beginAuctionBtn = document.getElementById('beginAuctionBtn');
+const createNewAuctionBtn = document.getElementById('createNewAuctionBtn');
+const auctionItem = document.getElementById('auctionItem');
+const auctionStartPrice = document.getElementById('auctionStartPrice');
+const auctionTime = document.getElementById('auctionTime');
+const auctionTimeVal = document.getElementById('auctionTimeVal');
+const auctionMsg = document.getElementById('auctionMsg');
+
+const liveItemName = document.getElementById('liveItemName');
+const liveTopBid = document.getElementById('liveTopBid');
+const liveTopBidder = document.getElementById('liveTopBidder');
+const countdown = document.getElementById('countdown');
+const bidCounter = document.getElementById('bidCounter');
+
+const biddersListBody = document.querySelector('#biddersList tbody');
+const bidHistoryListBody = document.querySelector('#bidHistoryList tbody');
+
+let auctionTimer = null;
+
+//  Update displayed time when slider changes 
+auctionTime.oninput = () => auctionTimeVal.textContent = auctionTime.value;
+
+// Join as auctioneer
+socket.emit('join', { role: 'auctioneer' });
+
+// Start auction button click 
+beginAuctionBtn.onclick = () => {
+  const itemName = auctionItem.value.trim();
+  const startPrice = parseFloat(auctionStartPrice.value);
+  const timeLimit = parseInt(auctionTime.value);
+  if (!itemName) { auctionMsg.textContent = 'Item required'; return; }
+  if (!startPrice || startPrice <= 0) { auctionMsg.textContent = 'Price must be greater than 0'; return; }
+
+  socket.emit('auctioneer:start', { item: itemName, startingPrice: startPrice, time: timeLimit });
+};
+
+// Create new auction button 
+createNewAuctionBtn.onclick = () => location.reload();
+
+//  Auction started 
+socket.on('auction:started', auctionData => {
+  showLiveAuction(auctionData);
+});
+
+//  Auction update 
+socket.on('auction:update', updateData => {
+  liveTopBid.textContent = updateData.highestBid.toFixed(2);
+  liveTopBidder.textContent = updateData.highestBidder;
+  bidCounter.textContent = updateData.totalBids;
+  updateAuctionTables(updateData.bidders, updateData.history);
+  startAuctionTimer(updateData.timeLeft);
+});
+
+//  Auction ended 
+socket.on('auction:ended', result => {
+  liveTopBid.textContent = result.price.toFixed(2);
+  liveTopBidder.textContent = result.winner;
+  updateAuctionTables(result.bidders, result.history);
+  stopAuctionTimer();
+  createNewAuctionBtn.classList.remove('hidden');
+});
+
+//  Show live auction
+function showLiveAuction(data) {
+  createSection.classList.add('hidden');
+  liveSection.classList.remove('hidden');
+  liveItemName.textContent = data.item;
+  liveTopBid.textContent = data.highestBid.toFixed(2);
+  liveTopBidder.textContent = data.highestBidder;
+  bidCounter.textContent = '0';
+  biddersListBody.innerHTML = '';
+  bidHistoryListBody.innerHTML = '';
+  startAuctionTimer(data.timeLeft);
+}
+
+//  Update tables 
+function updateAuctionTables(bidders, history) {
+  biddersListBody.innerHTML = '';
+  bidders.forEach(b => {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${b.bidder}</td><td>$${b.highestBid.toFixed(2)}</td><td>${b.bidCount}</td>`;
+    biddersListBody.appendChild(row);
+  });
+
+  bidHistoryListBody.innerHTML = '';
+  history.forEach(h => {
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${h.bidder}</td><td>$${h.bid.toFixed(2)}</td>`;
+    bidHistoryListBody.appendChild(row);
+  });
+}
+
+//  Timer 
+function startAuctionTimer(seconds) {
+  stopAuctionTimer();
+  countdown.textContent = seconds;
+  auctionTimer = setInterval(() => {
+    let timeLeft = parseInt(countdown.textContent);
+    if (timeLeft <= 0) { stopAuctionTimer(); return; }
+    countdown.textContent = timeLeft - 1;
+  }, 1000);
+}
+
+function stopAuctionTimer() {
+  if (auctionTimer) { clearInterval(auctionTimer); auctionTimer = null; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+<!-- StAuth10222: I Bashshar Toloba, 000892187 certify that this material is my original work.
+ No other person's work has been used without due acknowledgement. I have not
+made my work available to anyone else." -->
+
+
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Bidder</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+body { font-family: Arial; margin: 20px; }
+
+/* Hidden elements */
+.hidden { display: none; }
+
+/* Waiting message style */
+#waitingMessage { font-size: 30px; text-align: center; margin-top: 50px; }
+
+/* Status messages for bids */
+.statusText { font-weight: bold; margin-top: 10px; color: black; }
+
+/* All text will appear black */
+</style>
+</head>
+<body>
+<h1>Bidder</h1>
+
+<!-- Name input area -->
+<div id="nameSection">
+  <label>Name: <input id="nameField"></label>
+  <button id="joinButton">Join</button>
+  <p id="nameFeedback"></p>
+</div>
+
+<!-- Waiting for auction area -->
+<div id="waitingSection" class="hidden">
+  <div id="waitingMessage">Waiting for auction...</div>
+</div>
+
+<!-- Bid area -->
+<div id="biddingSection" class="hidden">
+  <div>Item: <span id="auctionItem"></span></div>
+  <div>Highest: $<span id="currentHighestBid">0</span> by <span id="currentHighestBidder">auctioneer</span></div>
+  <div>Time left: <span id="secondsRemaining">0</span> s</div>
+
+  <!-- Bid form -->
+  <form id="bidFormElement">
+    <input type="number" id="bidAmountInput" min="0" step="" required>
+    <button type="submit">Place Bid</button>
+  </form>
+  <div id="bidFeedback" class="statusText"></div>
+</div>
+
+<script>
+
+// Connect to server via Socket.IO
+const socket = io();
+let bidderName = '';  
+let countdownTimer = null; 
+
+//  DOM elements
+const nameSection = document.getElementById('nameSection');
+const joinButton = document.getElementById('joinButton');
+const nameField = document.getElementById('nameField');
+const nameFeedback = document.getElementById('nameFeedback');
+
+const waitingSection = document.getElementById('waitingSection');
+const waitingMessage = document.getElementById('waitingMessage');
+
+const biddingSection = document.getElementById('biddingSection');
+const auctionItem = document.getElementById('auctionItem');
+const currentHighestBid = document.getElementById('currentHighestBid');
+const currentHighestBidder = document.getElementById('currentHighestBidder');
+const secondsRemaining = document.getElementById('secondsRemaining');
+const bidFormElement = document.getElementById('bidFormElement');
+const bidAmountInput = document.getElementById('bidAmountInput');
+const bidFeedback = document.getElementById('bidFeedback');
+
+//  Join auction 
+joinButton.onclick = () => {
+  bidderName = nameField.value.trim();
+  if (!bidderName) { nameFeedback.textContent = 'Name required'; return; }
+  socket.emit('join', { role: 'bidder', name: bidderName });
+};
+
+//  Server response for joining
+socket.on('join:ack', response => {
+  if (!response.ok) { nameFeedback.textContent = response.message; return; }
+ 
+  nameSection.classList.add('hidden');
+  waitingSection.classList.remove('hidden');
+});
+
+//  Waiting for auction
+socket.on('auction:waiting', msg => {
+  waitingSection.classList.remove('hidden');
+  biddingSection.classList.add('hidden');
+  waitingMessage.textContent = msg.message;
+});
+
+//  Auction started 
+socket.on('auction:started', auction => {
+  waitingSection.classList.add('hidden');
+  biddingSection.classList.remove('hidden');
+  auctionItem.textContent = auction.item;
+  currentHighestBid.textContent = auction.highestBid.toFixed(2);
+  currentHighestBidder.textContent = auction.highestBidder;
+  startCountdown(auction.timeLeft);
+});
+
+// Auction update 
+socket.on('auction:update', state => {
+  auctionItem.textContent = state.item;
+  currentHighestBid.textContent = state.highestBid.toFixed(2);
+  currentHighestBidder.textContent = state.highestBidder;
+  startCountdown(state.timeLeft);
+});
+
+//  Bid acknowledgement 
+socket.on('bid:ack', result => {
+  bidFeedback.textContent = result.message;
+  bidFeedback.className = 'statusText';
+});
+
+//  Auction ended 
+socket.on('auction:ended', result => {
+  waitingSection.classList.remove('hidden');
+  biddingSection.classList.add('hidden');
+  waitingMessage.textContent = `Winner: ${result.winner} at $${result.price.toFixed(2)} — Waiting for next auction...`;
+  stopCountdown();
+});
+
+//  Submit bid
+bidFormElement.onsubmit = e => {
+  e.preventDefault();
+  const bidValue = parseFloat(bidAmountInput.value);
+  if (!bidValue || bidValue <= 0) return;
+  socket.emit('bid:place', { name: bidderName, bid: bidValue });
+  bidAmountInput.value = '';
+};
+
+//  Countdown timer function 
+function startCountdown(seconds) {
+  stopCountdown();
+  secondsRemaining.textContent = seconds;
+  countdownTimer = setInterval(() => {
+    let time = parseInt(secondsRemaining.textContent);
+    if (time <= 0) { stopCountdown(); return; }
+    secondsRemaining.textContent = time - 1;
+  }, 1000);
+}
+
+function stopCountdown() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
+</script>
+</body>
+</html>
